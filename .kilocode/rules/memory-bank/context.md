@@ -1,10 +1,10 @@
-# Active Context: Next.js Starter Template
+# Active Context: TeleVoice — Telegram Softphone (MicroSIP Clone)
 
 ## Current State
 
-**Template Status**: ✅ Ready for development
+**App Status**: ✅ Built and production-ready
 
-The template is a clean Next.js 16 starter with TypeScript and Tailwind CSS 4. It's ready for AI-assisted expansion to build any type of application.
+TeleVoice is a MicroSIP-style VoIP softphone that uses Telegram TDLib (via `tdl` + `prebuilt-tdlib`) to make and receive calls over the internet using Telegram's infrastructure. API credentials: App ID `31818704`, hash `2e12474990ebaa58d90323e14a403c8f`.
 
 ## Recently Completed
 
@@ -12,25 +12,46 @@ The template is a clean Next.js 16 starter with TypeScript and Tailwind CSS 4. I
 - [x] TypeScript configuration with strict mode
 - [x] Tailwind CSS 4 integration
 - [x] ESLint configuration
-- [x] Memory bank documentation
-- [x] Recipe system for common features
+- [x] Installed `tdl` and `prebuilt-tdlib` for TDLib integration
+- [x] Built `src/lib/telegram-client.ts` — TDLib singleton with auth, contacts, call functions
+- [x] Built API routes: `/api/telegram/auth`, `/api/telegram/contacts`, `/api/telegram/call`
+- [x] Built UI components: StatusBar, MenuBar, DialPad, ActiveCallView, ContactsList, CallHistory, AuthPanel, AddContactModal
+- [x] Built main page `src/app/page.tsx` — full MicroSIP-style softphone UI
+- [x] Configured `next.config.ts` with `serverExternalPackages` for native addons
+- [x] Production build passes ✅
 
 ## Current Structure
 
 | File/Directory | Purpose | Status |
 |----------------|---------|--------|
-| `src/app/page.tsx` | Home page | ✅ Ready |
-| `src/app/layout.tsx` | Root layout | ✅ Ready |
-| `src/app/globals.css` | Global styles | ✅ Ready |
-| `.kilocode/` | AI context & recipes | ✅ Ready |
+| `src/app/page.tsx` | Main softphone UI (client component) | ✅ |
+| `src/app/layout.tsx` | Root layout | ✅ |
+| `src/app/globals.css` | Dark MicroSIP-style CSS | ✅ |
+| `src/lib/telegram-client.ts` | TDLib client singleton (server-only) | ✅ |
+| `src/app/api/telegram/auth/` | Auth flow (phone→code→password→ready) | ✅ |
+| `src/app/api/telegram/contacts/` | Get/search/import contacts | ✅ |
+| `src/app/api/telegram/call/` | Dial/accept/hangup + call state polling | ✅ |
+| `src/components/ui/StatusBar.tsx` | Online/Offline indicator + current user | ✅ |
+| `src/components/ui/MenuBar.tsx` | Windows-style menu bar | ✅ |
+| `src/components/ui/DialPad.tsx` | 12-key dialpad + number input | ✅ |
+| `src/components/ui/ActiveCallView.tsx` | In-call UI with timer, mute, hangup | ✅ |
+| `src/components/ui/ContactsList.tsx` | Contacts list with call button | ✅ |
+| `src/components/ui/CallHistory.tsx` | Recent/missed call log | ✅ |
+| `src/components/ui/AuthPanel.tsx` | Phone→code→password login flow | ✅ |
+| `src/components/ui/AddContactModal.tsx` | Import contact by phone number | ✅ |
+| `.kilocode/` | AI context & recipes | ✅ |
+
+## Architecture
+
+- **Frontend**: React client components, polling `/api/telegram/call` every 1.5s for live call state
+- **Backend**: Next.js API routes using TDLib via `tdl` (Node native addon). TDLib client is a server-side singleton
+- **Calls**: `createCall` → poll `updateCall` via TDLib events → `acceptCall` / `discardCall`
+- **Auth**: Manual TDLib auth flow (no `client.login()`) — `setAuthenticationPhoneNumber` → `checkAuthenticationCode` → optional `checkAuthenticationPassword`
+- **Contacts**: `getContacts` + `searchContacts` + `importContacts` for phone-based lookup
 
 ## Current Focus
 
-The template is ready. Next steps depend on user requirements:
-
-1. What type of application to build
-2. What features are needed
-3. Design/branding preferences
+App is fully built. To use: authenticate with Telegram phone number, then dial any phone number registered on Telegram.
 
 ## Quick Start Guide
 

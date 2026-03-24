@@ -1,1 +1,97 @@
 @import "tailwindcss";
+
+:root {
+  --ms-bg: #2b2b2b;
+  --ms-bg-dark: #1e1e1e;
+  --ms-bg-lighter: #383838;
+  --ms-bg-light: #404040;
+  --ms-border: #555555;
+  --ms-border-dark: #3a3a3a;
+  --ms-text: #d4d4d4;
+  --ms-text-dim: #888888;
+  --ms-text-bright: #f0f0f0;
+  --ms-green: #4caf50;
+  --ms-green-dark: #388e3c;
+  --ms-red: #f44336;
+  --ms-red-dark: #c62828;
+  --ms-blue: #2196f3;
+  --ms-yellow: #ffc107;
+  --ms-orange: #ff9800;
+  --ms-accent: #1565c0;
+  --ms-header: #1a1a2e;
+  --ms-menu: #252535;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--ms-bg-dark);
+  color: var(--ms-text);
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--ms-bg-dark);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--ms-border);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #777;
+}
+
+/* Input reset */
+input, button, textarea, select {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+/* Animations */
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+@keyframes ring {
+  0%, 100% { transform: rotate(0deg); }
+  10% { transform: rotate(-15deg); }
+  20% { transform: rotate(15deg); }
+  30% { transform: rotate(-10deg); }
+  40% { transform: rotate(10deg); }
+  50% { transform: rotate(0deg); }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes callTimer {
+  from { opacity: 0.8; }
+  to { opacity: 1; }
+}
+
+.animate-pulse-slow {
+  animation: pulse 2s ease-in-out infinite;
+}
+
+.animate-ring {
+  animation: ring 1s ease-in-out infinite;
+  display: inline-block;
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.15s ease-out;
+}

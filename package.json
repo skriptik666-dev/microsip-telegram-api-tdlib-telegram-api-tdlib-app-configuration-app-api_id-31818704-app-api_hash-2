@@ -11,8 +11,10 @@
   },
   "dependencies": {
     "next": "^16.1.3",
+    "prebuilt-tdlib": "^0.1008062.2",
     "react": "^19.2.3",
-    "react-dom": "^19.2.3"
+    "react-dom": "^19.2.3",
+    "tdl": "^8.1.0"
   },
   "devDependencies": {
     "typescript": "^5.9.3",
@@ -23,5 +25,8 @@
     "tailwindcss": "^4.1.17",
     "eslint": "^9.39.1",
     "eslint-config-next": "^16.0.0"
-  }
+  },
+  "trustedDependencies": [
+    "tdl"
+  ]
 }
