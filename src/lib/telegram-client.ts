@@ -28,13 +28,20 @@ if (!globalThis.__tdl_configured) {
   globalThis.__tdl_configured = true;
 }
 
+const path = require('path') as typeof import('path');
+
+const isWindows = process.platform === 'win32';
+const tempDir = isWindows 
+  ? path.join(process.env.APPDATA || process.env.TEMP || '', 'TelegramMicrosip')
+  : '/tmp/tg-microsip';
+
 export function getClient(): ReturnType<typeof tdl.createClient> {
   if (!globalThis.__tdl_client) {
     globalThis.__tdl_client = tdl.createClient({
       apiId: API_ID,
       apiHash: API_HASH,
-      databaseDirectory: '/tmp/tg-microsip-db',
-      filesDirectory: '/tmp/tg-microsip-files',
+      databaseDirectory: path.join(tempDir, 'db'),
+      filesDirectory: path.join(tempDir, 'files'),
       databaseEncryptionKey: '',
     });
     globalThis.__tdl_client.on('error', (err: Error) => {

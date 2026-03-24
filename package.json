@@ -1,20 +1,25 @@
 {
-  "name": "nextjs-template",
-  "version": "0.1.0",
+  "name": "televoice",
+  "version": "1.0.1",
   "private": true,
+  "description": "TeleVoice - Telegram VoIP Softphone",
+  "author": "TeleVoice Developer",
+  "main": "electron/main.js",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "electron:build": "npm run build && electron-builder",
+    "electron:build:win": "npm run build && electron-builder --win"
   },
   "dependencies": {
     "next": "^16.1.3",
-    "prebuilt-tdlib": "^0.1008062.2",
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
-    "tdl": "^8.1.0"
+    "tdl": "^8.1.0",
+    "prebuilt-tdlib": "^0.1008062.2"
   },
   "devDependencies": {
     "typescript": "^5.9.3",
@@ -24,9 +29,42 @@
     "@tailwindcss/postcss": "^4.1.17",
     "tailwindcss": "^4.1.17",
     "eslint": "^9.39.1",
-    "eslint-config-next": "^16.0.0"
+    "eslint-config-next": "^16.0.0",
+    "electron": "^35.2.1",
+    "electron-builder": "^26.0.12"
   },
   "trustedDependencies": [
     "tdl"
-  ]
+  ],
+  "build": {
+    "appId": "com.televoice.app",
+    "productName": "TeleVoice",
+    "directories": {
+      "output": "release"
+    },
+    "asar": false,
+    "npmRebuild": false,
+    "nodeGypRebuild": false,
+    "buildDependenciesFromSource": false,
+    "files": [
+      "electron/**/*",
+      "package.json",
+      "node_modules/**/*",
+      "next.config.ts",
+      "tsconfig.json",
+      "public/**/*",
+      "src/**/*"
+    ],
+    "extraMetadata": {
+      "main": "electron/main.js"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    }
+  }
 }

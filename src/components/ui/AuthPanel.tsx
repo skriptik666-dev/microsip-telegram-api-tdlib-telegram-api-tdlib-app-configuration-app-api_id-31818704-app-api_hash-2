@@ -42,19 +42,8 @@ export default function AuthPanel({ onAuthComplete }: AuthPanelProps) {
     setLoading(true);
     setError("");
     try {
-      const res = await fetch("/api/telegram/auth", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "send_phone", phone: phone.trim() }),
-      });
-      const data = await res.json() as {
-        success: boolean;
-        error?: string;
-        data?: { codeType?: string; nextCodeType?: string };
-      };
+      const data = await window.electronAPI.auth.post({ phone: phone.trim() });
       if (!data.success) throw new Error(data.error || "Не удалось отправить номер");
-      setCodeType(data.data?.codeType || "");
-      setNextCodeType(data.data?.nextCodeType || "");
       setStep("code");
     } catch (e) {
       setError(String(e).replace("Error: ", ""));
@@ -67,19 +56,7 @@ export default function AuthPanel({ onAuthComplete }: AuthPanelProps) {
     setResending(true);
     setError("");
     try {
-      const res = await fetch("/api/telegram/auth", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "resend_code" }),
-      });
-      const data = await res.json() as {
-        success: boolean;
-        error?: string;
-        data?: { codeType?: string; nextCodeType?: string };
-      };
-      if (!data.success) throw new Error(data.error || "Не удалось переотправить код");
-      setCodeType(data.data?.codeType || "");
-      setNextCodeType(data.data?.nextCodeType || "");
+      await window.electronAPI.auth.post({ action: "resend_code" });
       setCode("");
     } catch (e) {
       setError(String(e).replace("Error: ", ""));
@@ -93,25 +70,9 @@ export default function AuthPanel({ onAuthComplete }: AuthPanelProps) {
     setLoading(true);
     setError("");
     try {
-      const res = await fetch("/api/telegram/auth", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "send_code", code: code.trim() }),
-      });
-      const data = await res.json() as {
-        success: boolean;
-        data?: { authState: string };
-        error?: string;
-      };
+      const data = await window.electronAPI.auth.post({ code: code.trim() });
       if (!data.success) throw new Error(data.error || "Неверный код");
-      const authState = data.data?.authState || "";
-      if (authState === "authorizationStateWaitPassword") {
-        setStep("password");
-      } else if (authState === "authorizationStateReady") {
-        onAuthComplete();
-      } else {
-        setError(`Неожиданный статус: ${authState}`);
-      }
+      onAuthComplete();
     } catch (e) {
       setError(String(e).replace("Error: ", ""));
     } finally {
@@ -124,23 +85,9 @@ export default function AuthPanel({ onAuthComplete }: AuthPanelProps) {
     setLoading(true);
     setError("");
     try {
-      const res = await fetch("/api/telegram/auth", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "send_password", password: password.trim() }),
-      });
-      const data = await res.json() as {
-        success: boolean;
-        data?: { authState: string };
-        error?: string;
-      };
+      const data = await window.electronAPI.auth.post({ password: password.trim() });
       if (!data.success) throw new Error(data.error || "Неверный пароль");
-      const authState = data.data?.authState || "";
-      if (authState === "authorizationStateReady") {
-        onAuthComplete();
-      } else {
-        setError(`Неожиданный статус: ${authState}`);
-      }
+      onAuthComplete();
     } catch (e) {
       setError(String(e).replace("Error: ", ""));
     } finally {
@@ -190,21 +137,12 @@ export default function AuthPanel({ onAuthComplete }: AuthPanelProps) {
 
   return (
     <div style={{ padding: "16px 12px" }}>
-      {/* Logo */}
-      <div
-        style={{
-          textAlign: "center",
-          marginBottom: 14,
-          paddingBottom: 12,
-          borderBottom: "1px solid #333",
-        }}
-      >
+      <div style={{ textAlign: "center", marginBottom: 14, paddingBottom: 12, borderBottom: "1px solid #333" }}>
         <div style={{ fontSize: 26, marginBottom: 3 }}>📞</div>
         <div style={{ color: "#e0e0e0", fontWeight: 700, fontSize: 14 }}>TeleVoice</div>
         <div style={{ color: "#666", fontSize: 10 }}>Telegram Softphone</div>
       </div>
 
-      {/* Phone step */}
       {step === "phone" && (
         <>
           <div style={{ color: "#aaa", fontSize: 11, marginBottom: 6 }}>
@@ -226,33 +164,17 @@ export default function AuthPanel({ onAuthComplete }: AuthPanelProps) {
         </>
       )}
 
-      {/* Code step */}
       {step === "code" && (
         <>
-          {/* Delivery method hint */}
           {codeType && (
-            <div
-              style={{
-                padding: "6px 8px",
-                background: "#1a2a1a",
-                border: "1px solid #2a5a2a",
-                borderRadius: 3,
-                marginBottom: 8,
-                fontSize: 11,
-                color: "#88cc88",
-                display: "flex",
-                alignItems: "center",
-                gap: 6,
-              }}
-            >
+            <div style={{ padding: "6px 8px", background: "#1a2a1a", border: "1px solid #2a5a2a", borderRadius: 3, marginBottom: 8, fontSize: 11, color: "#88cc88", display: "flex", alignItems: "center", gap: 6 }}>
               <span style={{ fontSize: 14 }}>{ctIcon}</span>
               <span>{ctText}</span>
             </div>
           )}
 
           <div style={{ color: "#aaa", fontSize: 11, marginBottom: 6 }}>
-            Код для{" "}
-            <strong style={{ color: "#ccc" }}>{phone}</strong>:
+            Код для <strong style={{ color: "#ccc" }}>{phone}</strong>:
           </div>
           <input
             type="text"
@@ -260,13 +182,7 @@ export default function AuthPanel({ onAuthComplete }: AuthPanelProps) {
             value={code}
             onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
             placeholder="12345"
-            style={{
-              ...inputStyle,
-              letterSpacing: "0.2em",
-              fontFamily: "monospace",
-              fontSize: 16,
-              textAlign: "center",
-            }}
+            style={{ ...inputStyle, letterSpacing: "0.2em", fontFamily: "monospace", fontSize: 16, textAlign: "center" }}
             onKeyDown={(e) => e.key === "Enter" && handleSendCode()}
             disabled={loading}
             autoFocus
@@ -276,58 +192,27 @@ export default function AuthPanel({ onAuthComplete }: AuthPanelProps) {
             {loading ? "Проверка..." : "Подтвердить код"}
           </button>
 
-          {/* Resend via different method */}
           {resendLabel && (
-            <button
-              onClick={handleResendCode}
-              disabled={resending}
-              style={{
-                ...btnSecondary,
-                color: resending ? "#666" : "#6ab0f5",
-                borderColor: "#2a4a6a",
-              }}
-            >
+            <button onClick={handleResendCode} disabled={resending} style={{ ...btnSecondary, color: resending ? "#666" : "#6ab0f5", borderColor: "#2a4a6a" }}>
               {resending ? "Отправка..." : resendLabel}
             </button>
           )}
 
-          {/* Always show a generic resend button */}
           {!resendLabel && (
-            <button
-              onClick={handleResendCode}
-              disabled={resending}
-              style={{ ...btnSecondary, color: resending ? "#666" : "#6ab0f5", borderColor: "#2a4a6a" }}
-            >
+            <button onClick={handleResendCode} disabled={resending} style={{ ...btnSecondary, color: resending ? "#666" : "#6ab0f5", borderColor: "#2a4a6a" }}>
               {resending ? "Отправка..." : "Повторить отправку кода"}
             </button>
           )}
 
-          <button
-            onClick={() => { setStep("phone"); setCode(""); setError(""); setCodeType(""); setNextCodeType(""); }}
-            style={btnSecondary}
-          >
+          <button onClick={() => { setStep("phone"); setCode(""); setError(""); setCodeType(""); setNextCodeType(""); }} style={btnSecondary}>
             ← Назад
           </button>
         </>
       )}
 
-      {/* Password step */}
       {step === "password" && (
         <>
-          <div
-            style={{
-              padding: "6px 8px",
-              background: "#1a1a2a",
-              border: "1px solid #2a2a5a",
-              borderRadius: 3,
-              marginBottom: 8,
-              fontSize: 11,
-              color: "#aaaaee",
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-            }}
-          >
+          <div style={{ padding: "6px 8px", background: "#1a1a2a", border: "1px solid #2a2a5a", borderRadius: 3, marginBottom: 8, fontSize: 11, color: "#aaaaee", display: "flex", alignItems: "center", gap: 6 }}>
             <span style={{ fontSize: 14 }}>🔒</span>
             <span>Включена двухэтапная проверка</span>
           </div>
@@ -350,52 +235,16 @@ export default function AuthPanel({ onAuthComplete }: AuthPanelProps) {
         </>
       )}
 
-      {/* Error */}
       {error && (
-        <div
-          style={{
-            marginTop: 8,
-            padding: "5px 8px",
-            background: "#2a1a1a",
-            border: "1px solid #5a2a2a",
-            borderRadius: 2,
-            color: "#ff8080",
-            fontSize: 11,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "flex-start",
-            gap: 6,
-          }}
-        >
+        <div style={{ marginTop: 8, padding: "5px 8px", background: "#2a1a1a", border: "1px solid #5a2a2a", borderRadius: 2, color: "#ff8080", fontSize: 11, display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 6 }}>
           <span style={{ flex: 1 }}>{error}</span>
-          <button
-            onClick={() => setError("")}
-            style={{
-              background: "none",
-              border: "none",
-              color: "#888",
-              cursor: "pointer",
-              fontSize: 14,
-              lineHeight: 1,
-              padding: 0,
-              flexShrink: 0,
-            }}
-          >
+          <button onClick={() => setError("")} style={{ background: "none", border: "none", color: "#888", cursor: "pointer", fontSize: 14, lineHeight: 1, padding: 0, flexShrink: 0 }}>
             ×
           </button>
         </div>
       )}
 
-      <div
-        style={{
-          marginTop: 12,
-          paddingTop: 6,
-          borderTop: "1px solid #2a2a2a",
-          textAlign: "center",
-          color: "#444",
-          fontSize: 10,
-        }}
-      >
+      <div style={{ marginTop: 12, paddingTop: 6, borderTop: "1px solid #2a2a2a", textAlign: "center", color: "#444", fontSize: 10 }}>
         App ID: 31818704 • Ganteg
       </div>
     </div>

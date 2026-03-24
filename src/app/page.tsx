@@ -31,6 +31,36 @@ interface CallEntry {
   userName?: string;
 }
 
+declare global {
+  interface Window {
+    electronAPI: {
+      getAppPath: () => Promise<string>;
+      showNotification: (title: string, body: string) => Promise<void>;
+      openExternal: (url: string) => Promise<void>;
+      platform: string;
+      auth: {
+        get: () => Promise<{ success: boolean; data?: SessionInfo }>;
+        post: (data: { action?: string; phone?: string; code?: string; password?: string }) => Promise<{ success: boolean; data?: { needCode: boolean }; error?: string }>;
+      };
+      contacts: {
+        get: (search?: string) => Promise<{ success: boolean; data?: Contact[] }>;
+        post: (data: { phone: string; firstName: string }) => Promise<{ success: boolean; data?: { id: number; displayName: string }; error?: string }>;
+      };
+      call: {
+        get: () => Promise<{ success: boolean; data?: CallEntry[] }>;
+        post: (data: { action: string; userId?: number; userName?: string; callId?: number }) => Promise<{ success: boolean; data?: { callId: number }; error?: string }>;
+      };
+      history: {
+        get: () => Promise<{ success: boolean; data?: CallHistoryEntry[] }>;
+      };
+      config: {
+        get: () => Promise<{ success: boolean; data?: Record<string, unknown> }>;
+        post: (data: Record<string, unknown>) => Promise<{ success: boolean; error?: string }>;
+      };
+    };
+  }
+}
+
 export default function Home() {
   const [session, setSession] = useState<SessionInfo>({ isAuthenticated: false });
   const [tab, setTab] = useState<Tab>("dialpad");
@@ -41,12 +71,10 @@ export default function Home() {
   const [activeCalls, setActiveCalls] = useState<CallEntry[]>([]);
   const [showAddContact, setShowAddContact] = useState(false);
   const [callError, setCallError] = useState("");
-  // Refs that survive re-renders
   const historyRef = useRef<CallHistoryEntry[]>([]);
   const prevCallsRef = useRef<CallEntry[]>([]);
   const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // ── Helpers ────────────────────────────────────────────────────
   const stopPolling = useCallback(() => {
     if (pollIntervalRef.current) {
       clearInterval(pollIntervalRef.current);
@@ -54,24 +82,19 @@ export default function Home() {
     }
   }, []);
 
-  // ── Session check ──────────────────────────────────────────────
   const checkSession = useCallback(async () => {
     try {
-      const res = await fetch("/api/telegram/auth");
-      const data = await res.json() as { success: boolean; data?: SessionInfo };
+      const data = await window.electronAPI.auth.get();
       if (data.success && data.data) setSession(data.data);
     } catch { /* ignore */ }
   }, []);
 
   useEffect(() => { checkSession(); }, [checkSession]);
 
-  // ── Contacts ──────────────────────────────────────────────────
   const loadContacts = useCallback(async (q?: string) => {
     setContactsLoading(true);
     try {
-      const url = q ? `/api/telegram/contacts?q=${encodeURIComponent(q)}` : "/api/telegram/contacts";
-      const res = await fetch(url);
-      const data = await res.json() as { success: boolean; data?: Contact[] };
+      const data = await window.electronAPI.contacts.get(q);
       if (data.success && data.data) setContacts(data.data);
     } catch { /* ignore */ }
     finally { setContactsLoading(false); }
@@ -83,17 +106,14 @@ export default function Home() {
     }
   }, [session.isAuthenticated, tab, loadContacts, contactsSearch]);
 
-  // ── Call polling ───────────────────────────────────────────────
   const pollCalls = useCallback(async () => {
     try {
-      const res = await fetch("/api/telegram/call");
-      const data = await res.json() as { success: boolean; data?: CallEntry[] };
+      const data = await window.electronAPI.call.get();
       if (!data.success || !data.data) return;
 
       const prev = prevCallsRef.current;
       const next = data.data;
 
-      // Detect ended calls → history
       for (const prevCall of prev) {
         if (!next.find(c => c.callId === prevCall.callId)) {
           const duration = prevCall.startedAt
@@ -115,19 +135,16 @@ export default function Home() {
     } catch { /* ignore */ }
   }, []);
 
-  // Fix: start/stop polling correctly tied to authentication state
   useEffect(() => {
     if (!session.isAuthenticated) {
       stopPolling();
       return;
     }
-    // Run immediately, then every 1.5s
     void pollCalls();
     pollIntervalRef.current = setInterval(pollCalls, 1500);
     return stopPolling;
   }, [session.isAuthenticated, pollCalls, stopPolling]);
 
-  // ── Call actions ───────────────────────────────────────────────
   const handleDial = useCallback(async (numberOrName: string) => {
     setCallError("");
     try {
@@ -136,27 +153,16 @@ export default function Home() {
       let userName = numberOrName;
 
       if (isPhone) {
-        const res = await fetch("/api/telegram/contacts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ phone: numberOrName, firstName: "Contact" }),
-        });
-        const data = await res.json() as { success: boolean; data?: { id: number; displayName: string }; error?: string };
+        const data = await window.electronAPI.contacts.post({ phone: numberOrName, firstName: "Contact" });
         if (data.success && data.data) { userId = data.data.id; userName = data.data.displayName; }
         else { setCallError(data.error || "Пользователь не найден в Telegram"); return; }
       } else {
-        const res = await fetch(`/api/telegram/contacts?q=${encodeURIComponent(numberOrName)}`);
-        const data = await res.json() as { success: boolean; data?: Contact[] };
+        const data = await window.electronAPI.contacts.get(numberOrName);
         if (data.success && data.data?.length) { userId = data.data[0].id; userName = data.data[0].displayName; }
         else { setCallError("Контакт не найден"); return; }
       }
 
-      const res = await fetch("/api/telegram/call", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "dial", userId, userName }),
-      });
-      const data = await res.json() as { success: boolean; error?: string };
+      const data = await window.electronAPI.call.post({ action: "dial", userId, userName });
       if (!data.success) setCallError(data.error || "Не удалось начать звонок");
     } catch (e) { setCallError(String(e)); }
   }, []);
@@ -164,44 +170,27 @@ export default function Home() {
   const handleCallContact = useCallback(async (contact: Contact) => {
     setCallError("");
     try {
-      const res = await fetch("/api/telegram/call", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "dial", userId: contact.id, userName: contact.displayName }),
-      });
-      const data = await res.json() as { success: boolean; error?: string };
+      const data = await window.electronAPI.call.post({ action: "dial", userId: contact.id, userName: contact.displayName });
       if (!data.success) setCallError(data.error || "Не удалось начать звонок");
     } catch (e) { setCallError(String(e)); }
   }, []);
 
   const handleHangup = useCallback(async (callId: number) => {
     try {
-      await fetch("/api/telegram/call", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "hangup", callId }),
-      });
+      await window.electronAPI.call.post({ action: "hangup", callId });
     } catch { /* ignore */ }
   }, []);
 
   const handleAccept = useCallback(async (callId: number) => {
     try {
-      await fetch("/api/telegram/call", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "accept", callId }),
-      });
+      await window.electronAPI.call.post({ action: "accept", callId });
     } catch { /* ignore */ }
   }, []);
 
   const handleLogout = useCallback(async () => {
     stopPolling();
     try {
-      await fetch("/api/telegram/auth", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "logout" }),
-      });
+      await window.electronAPI.auth.post({ action: "logout" });
     } catch { /* ignore */ }
     prevCallsRef.current = [];
     setSession({ isAuthenticated: false });
@@ -212,20 +201,14 @@ export default function Home() {
   }, [stopPolling]);
 
   const handleAddContact = useCallback(async (phone: string, name: string) => {
-    const res = await fetch("/api/telegram/contacts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ phone, firstName: name }),
-    });
-    const data = await res.json() as { success: boolean; error?: string };
+    const data = await window.electronAPI.contacts.post({ phone, firstName: name });
     if (!data.success) throw new Error(data.error || "Не удалось добавить контакт");
     if (tab === "contacts") loadContacts();
   }, [tab, loadContacts]);
 
   const handleRedial = useCallback((entry: CallHistoryEntry) => {
     void (async () => {
-      const res = await fetch(`/api/telegram/contacts?q=${encodeURIComponent(entry.userName)}`);
-      const data = await res.json() as { success: boolean; data?: Contact[] };
+      const data = await window.electronAPI.contacts.get(entry.userName);
       if (data.success && data.data?.length) {
         await handleCallContact(data.data[0]);
       } else {
@@ -234,7 +217,6 @@ export default function Home() {
     })();
   }, [handleCallContact]);
 
-  // ── Derived state ──────────────────────────────────────────────
   const topCallState = activeCalls.length > 0
     ? activeCalls[0].state === "callStateReady" ? "in_call"
     : activeCalls[0].direction === "incoming" && activeCalls[0].state === "callStatePending" ? "ringing"
@@ -246,12 +228,10 @@ export default function Home() {
   const TAB_LABELS: Record<Tab, string> = { dialpad: "Набор", contacts: "Контакты", history: "История" };
   const TAB_ICONS: Record<Tab, string> = { dialpad: "⌨", contacts: "👤", history: "🕐" };
 
-  // ── Render ─────────────────────────────────────────────────────
   return (
     <div style={{ minHeight: "100vh", background: "#111", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "30px 0" }}>
       <div style={{ width: 280, background: "#2b2b2b", border: "1px solid #555", borderRadius: 4, boxShadow: "0 8px 40px rgba(0,0,0,0.7)", display: "flex", flexDirection: "column", overflow: "hidden", userSelect: "none" }}>
 
-        {/* Title bar */}
         <div style={{ background: "linear-gradient(180deg,#2a2a4a,#1a1a32)", padding: "5px 8px", display: "flex", alignItems: "center", gap: 8, borderBottom: "1px solid #1a1a2a" }}>
           <span style={{ fontSize: 15 }}>📞</span>
           <span style={{ color: "#c0c0e0", fontWeight: 700, fontSize: 12, flex: 1 }}>TeleVoice</span>
@@ -265,7 +245,6 @@ export default function Home() {
           <AuthPanel onAuthComplete={checkSession} />
         ) : (
           <>
-            {/* Active calls */}
             {activeCalls.map(call => (
               <ActiveCallView
                 key={call.callId}
@@ -279,7 +258,6 @@ export default function Home() {
               />
             ))}
 
-            {/* Error banner */}
             {callError && (
               <div style={{ margin: "4px 6px 0", padding: "5px 8px", background: "#2a1a1a", border: "1px solid #5a2a2a", borderRadius: 2, color: "#ff8080", fontSize: 11, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                 <span style={{ flex: 1 }}>{callError}</span>
@@ -287,7 +265,6 @@ export default function Home() {
               </div>
             )}
 
-            {/* Tabs */}
             <div style={{ display: "flex", borderBottom: "1px solid #3a3a3a", background: "#252525" }}>
               {(["dialpad", "contacts", "history"] as Tab[]).map(t => (
                 <button
@@ -306,7 +283,6 @@ export default function Home() {
               ))}
             </div>
 
-            {/* Tab content */}
             <div>
               {tab === "dialpad" && <DialPad onDial={handleDial} disabled={activeCalls.length > 0} />}
 
