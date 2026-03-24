@@ -92,6 +92,36 @@ export async function sendPhoneNumber(phone: string): Promise<void> {
   });
 }
 
+export async function resendCode(): Promise<{ codeType: string; nextCodeType: string }> {
+  const c = getClient();
+  const result = await c.invoke({ _: 'resendAuthenticationCode' }) as unknown as {
+    code_info?: {
+      type?: { _: string };
+      next_type?: { _: string };
+    };
+  };
+  return {
+    codeType: result?.code_info?.type?._ || 'authenticationCodeTypeSms',
+    nextCodeType: result?.code_info?.next_type?._ || '',
+  };
+}
+
+export async function getCodeInfo(): Promise<{ codeType: string; nextCodeType: string }> {
+  const c = getClient();
+  const state = await c.invoke({ _: 'getAuthorizationState' }) as unknown as {
+    _: string;
+    code_info?: {
+      type?: { _: string };
+      next_type?: { _: string };
+      timeout?: number;
+    };
+  };
+  return {
+    codeType: state?.code_info?.type?._ || '',
+    nextCodeType: state?.code_info?.next_type?._ || '',
+  };
+}
+
 export async function sendCode(code: string): Promise<void> {
   const c = getClient();
   await c.invoke({
