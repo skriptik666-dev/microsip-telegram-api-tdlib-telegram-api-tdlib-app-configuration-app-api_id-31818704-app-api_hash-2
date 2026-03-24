@@ -1,6 +1,9 @@
 /**
  * Telegram TDLib client singleton for server-side use.
  * Uses tdl + prebuilt-tdlib binaries.
+ *
+ * We store the client on globalThis so it survives Next.js hot-reloads in dev.
+ * tdl.configure() must be called exactly once before any client is created.
  */
 
 const tdl = require('tdl') as typeof import('tdl');
@@ -9,6 +12,39 @@ import type { Update } from 'tdlib-types';
 
 const API_ID = 31818704;
 const API_HASH = '2e12474990ebaa58d90323e14a403c8f';
+
+// ── Global state stored on globalThis to survive hot-reload ──────────────────
+declare global {
+  var __tdl_configured: boolean | undefined;
+  var __tdl_client: ReturnType<typeof tdl.createClient> | null | undefined;
+}
+
+if (!globalThis.__tdl_configured) {
+  try {
+    tdl.configure({ tdjson: getTdjson(), verbosityLevel: 1 });
+  } catch {
+    // Already configured — safe to ignore
+  }
+  globalThis.__tdl_configured = true;
+}
+
+export function getClient(): ReturnType<typeof tdl.createClient> {
+  if (!globalThis.__tdl_client) {
+    globalThis.__tdl_client = tdl.createClient({
+      apiId: API_ID,
+      apiHash: API_HASH,
+      databaseDirectory: '/tmp/tg-microsip-db',
+      filesDirectory: '/tmp/tg-microsip-files',
+      databaseEncryptionKey: '',
+    });
+    globalThis.__tdl_client.on('error', (err: Error) => {
+      console.error('[TDLib] Error:', err);
+    });
+  }
+  return globalThis.__tdl_client;
+}
+
+// ── Types ─────────────────────────────────────────────────────────────────────
 
 export type TdUser = {
   _: 'user';
@@ -38,43 +74,41 @@ export type TdCall = {
   state: TdCallState;
 };
 
-let client: ReturnType<typeof tdl.createClient> | null = null;
-let configured = false;
+// ── Update handlers ───────────────────────────────────────────────────────────
 
-export function getClient(): ReturnType<typeof tdl.createClient> {
-  if (!client) {
-    if (!configured) {
-      tdl.configure({ tdjson: getTdjson(), verbosityLevel: 1 });
-      configured = true;
-    }
-    client = tdl.createClient({
-      apiId: API_ID,
-      apiHash: API_HASH,
-      databaseDirectory: '/tmp/tg-microsip-db',
-      filesDirectory: '/tmp/tg-microsip-files',
-      databaseEncryptionKey: '',
-    });
-    client.on('error', (err: Error) => {
-      console.error('[TDLib] Error:', err);
-    });
-  }
-  return client;
+type UpdateHandler = (update: Update) => void;
+
+// Store handlers on globalThis too so they aren't duplicated on hot-reload
+declare global {
+  var __tdl_handlers: UpdateHandler[] | undefined;
+  var __tdl_main_handler_registered: boolean | undefined;
 }
 
-// Global update handlers registry
-type UpdateHandler = (update: Update) => void;
-const updateHandlers: UpdateHandler[] = [];
+if (!globalThis.__tdl_handlers) {
+  globalThis.__tdl_handlers = [];
+}
+
+function ensureMainHandler() {
+  if (globalThis.__tdl_main_handler_registered) return;
+  globalThis.__tdl_main_handler_registered = true;
+  getClient().on('update', (update: Update) => {
+    for (const h of globalThis.__tdl_handlers ?? []) {
+      try { h(update); } catch { /* ignore */ }
+    }
+  });
+}
 
 export function addUpdateHandler(handler: UpdateHandler): () => void {
-  const c = getClient();
-  c.on('update', handler);
-  updateHandlers.push(handler);
+  ensureMainHandler();
+  const handlers = globalThis.__tdl_handlers!;
+  if (!handlers.includes(handler)) handlers.push(handler);
   return () => {
-    c.off('update', handler);
-    const idx = updateHandlers.indexOf(handler);
-    if (idx !== -1) updateHandlers.splice(idx, 1);
+    const idx = handlers.indexOf(handler);
+    if (idx !== -1) handlers.splice(idx, 1);
   };
 }
+
+// ── Auth ──────────────────────────────────────────────────────────────────────
 
 export async function sendPhoneNumber(phone: string): Promise<void> {
   const c = getClient();
@@ -94,16 +128,9 @@ export async function sendPhoneNumber(phone: string): Promise<void> {
 
 export async function resendCode(): Promise<{ codeType: string; nextCodeType: string }> {
   const c = getClient();
-  const result = await c.invoke({ _: 'resendAuthenticationCode' }) as unknown as {
-    code_info?: {
-      type?: { _: string };
-      next_type?: { _: string };
-    };
-  };
-  return {
-    codeType: result?.code_info?.type?._ || 'authenticationCodeTypeSms',
-    nextCodeType: result?.code_info?.next_type?._ || '',
-  };
+  // resendAuthenticationCode returns 'ok'; we then read the updated state
+  await c.invoke({ _: 'resendAuthenticationCode' });
+  return getCodeInfo();
 }
 
 export async function getCodeInfo(): Promise<{ codeType: string; nextCodeType: string }> {
@@ -124,18 +151,12 @@ export async function getCodeInfo(): Promise<{ codeType: string; nextCodeType: s
 
 export async function sendCode(code: string): Promise<void> {
   const c = getClient();
-  await c.invoke({
-    _: 'checkAuthenticationCode',
-    code,
-  });
+  await c.invoke({ _: 'checkAuthenticationCode', code });
 }
 
 export async function sendPassword(password: string): Promise<void> {
   const c = getClient();
-  await c.invoke({
-    _: 'checkAuthenticationPassword',
-    password,
-  });
+  await c.invoke({ _: 'checkAuthenticationPassword', password });
 }
 
 export async function getAuthState(): Promise<string> {
@@ -149,49 +170,65 @@ export async function getMe(): Promise<TdUser> {
   return await c.invoke({ _: 'getMe' }) as unknown as TdUser;
 }
 
+export async function logOut(): Promise<void> {
+  const c = getClient();
+  await c.invoke({ _: 'logOut' });
+  // Reset the client so next login starts fresh
+  globalThis.__tdl_client = null;
+  globalThis.__tdl_main_handler_registered = false;
+}
+
+// ── Contacts ──────────────────────────────────────────────────────────────────
+
+export async function getContacts(): Promise<TdUser[]> {
+  const c = getClient();
+  const result = await c.invoke({ _: 'getContacts' }) as unknown as { user_ids: number[] };
+  return fetchUsers(c, result.user_ids || [], 50);
+}
+
 export async function searchContacts(query: string, limit = 20): Promise<TdUser[]> {
   const c = getClient();
-  const result = await c.invoke({
-    _: 'searchContacts',
-    query,
-    limit,
-  }) as { _: string; user_ids: number[] };
-  const users: TdUser[] = [];
-  for (const uid of (result.user_ids || []).slice(0, limit)) {
-    try {
-      const user = await c.invoke({ _: 'getUser', user_id: uid }) as unknown as TdUser;
-      users.push(user);
-    } catch {
-      // ignore
-    }
-  }
-  return users;
+  const result = await c.invoke({ _: 'searchContacts', query, limit }) as unknown as { user_ids: number[] };
+  return fetchUsers(c, result.user_ids || [], limit);
 }
 
 export async function importContactByPhone(phone: string, firstName: string): Promise<TdUser | null> {
   const c = getClient();
   const result = await c.invoke({
     _: 'importContacts',
-    contacts: [
-      {
-        _: 'importedContact',
-        phone_number: phone,
-        first_name: firstName,
-        last_name: '',
-      },
-    ],
+    contacts: [{
+      _: 'importedContact',
+      phone_number: phone,
+      first_name: firstName,
+      last_name: '',
+    }],
   }) as unknown as { user_ids: number[] };
 
   const uid = (result.user_ids || [])[0];
-  if (uid) {
-    try {
-      return await c.invoke({ _: 'getUser', user_id: uid }) as unknown as TdUser;
-    } catch {
-      return null;
-    }
+  if (!uid) return null;
+  try {
+    return await c.invoke({ _: 'getUser', user_id: uid }) as unknown as TdUser;
+  } catch {
+    return null;
   }
-  return null;
 }
+
+async function fetchUsers(
+  c: ReturnType<typeof tdl.createClient>,
+  ids: number[],
+  limit: number
+): Promise<TdUser[]> {
+  const users: TdUser[] = [];
+  for (const uid of ids.slice(0, limit)) {
+    try {
+      const user = await c.invoke({ _: 'getUser', user_id: uid }) as unknown as TdUser;
+      users.push(user);
+    } catch { /* skip */ }
+  }
+  return users;
+}
+
+// ── Calls ─────────────────────────────────────────────────────────────────────
 
 export async function createCall(userId: number, isVideo = false): Promise<number> {
   const c = getClient();
@@ -207,7 +244,7 @@ export async function createCall(userId: number, isVideo = false): Promise<numbe
       library_versions: ['2.4.4', '3.0.0'],
     },
     is_video: isVideo,
-  }) as { _: string; id: number };
+  }) as unknown as { id: number };
   return result.id;
 }
 
@@ -235,29 +272,20 @@ export async function discardCall(callId: number, isDisconnect = false, duration
     is_disconnected: isDisconnect,
     duration,
     is_video: false,
-    connection_id: '0',
+    connection_id: 0,
   });
 }
 
-export async function getContacts(): Promise<TdUser[]> {
+export async function sendCallSignalingData(callId: number, data: string): Promise<void> {
   const c = getClient();
-  const result = await c.invoke({ _: 'getContacts' }) as { user_ids: number[] };
-  const users: TdUser[] = [];
-  for (const uid of (result.user_ids || []).slice(0, 50)) {
-    try {
-      const user = await c.invoke({ _: 'getUser', user_id: uid }) as unknown as TdUser;
-      users.push(user);
-    } catch {
-      // ignore
-    }
-  }
-  return users;
+  await c.invoke({
+    _: 'sendCallSignalingData',
+    call_id: callId,
+    data,
+  });
 }
 
-export async function logOut(): Promise<void> {
-  const c = getClient();
-  await c.invoke({ _: 'logOut' });
-}
+// ── Helpers ───────────────────────────────────────────────────────────────────
 
 export function getUserDisplayName(user: TdUser): string {
   const parts = [user.first_name, user.last_name].filter(Boolean);

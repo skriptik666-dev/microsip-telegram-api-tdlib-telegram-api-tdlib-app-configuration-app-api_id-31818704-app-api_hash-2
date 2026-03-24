@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createCall, acceptCall, discardCall, addUpdateHandler, getClient } from '@/lib/telegram-client';
 
-// In-memory call state store (per server instance)
+// ── Types ─────────────────────────────────────────────────────────────────────
+
 export type CallEntry = {
   callId: number;
   userId: number;
@@ -11,51 +12,57 @@ export type CallEntry = {
   userName?: string;
 };
 
-const activeCalls = new Map<number, CallEntry>();
+// ── Global state on globalThis to survive Next.js hot-reload ─────────────────
 
-// Register global update handler once
-let handlerRegistered = false;
+declare global {
+  var __call_active: Map<number, CallEntry> | undefined;
+  var __call_handler_registered: boolean | undefined;
+}
+
+function getActiveCalls(): Map<number, CallEntry> {
+  if (!globalThis.__call_active) {
+    globalThis.__call_active = new Map();
+  }
+  return globalThis.__call_active;
+}
 
 function ensureUpdateHandler() {
-  if (handlerRegistered) return;
-  handlerRegistered = true;
-  getClient(); // ensure client created
+  if (globalThis.__call_handler_registered) return;
+  globalThis.__call_handler_registered = true;
+  getClient(); // ensure client exists
   addUpdateHandler((update) => {
-    if (update._ === 'updateCall') {
-      const call = update.call;
-      if (!call) return;
-      const existing = activeCalls.get(call.id);
-      if (existing) {
-        existing.state = call.state._;
-        if (call.state._ === 'callStateReady' && !existing.startedAt) {
-          existing.startedAt = Date.now();
-        }
-        if (
-          call.state._ === 'callStateDiscarded' ||
-          call.state._ === 'callStateError'
-        ) {
-          // Keep for a short while for UI to pick up, then remove
-          setTimeout(() => activeCalls.delete(call.id), 5000);
-        }
-      } else if (
-        call.state._ !== 'callStateDiscarded' &&
-        call.state._ !== 'callStateError'
-      ) {
-        // Incoming call we haven't tracked yet
-        activeCalls.set(call.id, {
-          callId: call.id,
-          userId: call.user_id,
-          direction: call.is_outgoing ? 'outgoing' : 'incoming',
-          state: call.state._,
-        });
+    if (update._ !== 'updateCall') return;
+    const call = update.call;
+    if (!call) return;
+
+    const calls = getActiveCalls();
+    const existing = calls.get(call.id);
+
+    if (existing) {
+      existing.state = call.state._;
+      if (call.state._ === 'callStateReady' && !existing.startedAt) {
+        existing.startedAt = Date.now();
       }
+      if (call.state._ === 'callStateDiscarded' || call.state._ === 'callStateError') {
+        setTimeout(() => calls.delete(call.id), 5000);
+      }
+    } else if (call.state._ !== 'callStateDiscarded' && call.state._ !== 'callStateError') {
+      // New incoming call
+      calls.set(call.id, {
+        callId: call.id,
+        userId: call.user_id,
+        direction: call.is_outgoing ? 'outgoing' : 'incoming',
+        state: call.state._,
+      });
     }
   });
 }
 
+// ── Route handlers ────────────────────────────────────────────────────────────
+
 export async function GET(): Promise<NextResponse> {
   ensureUpdateHandler();
-  const calls = Array.from(activeCalls.values());
+  const calls = Array.from(getActiveCalls().values());
   return NextResponse.json({ success: true, data: calls });
 }
 
@@ -63,17 +70,23 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   ensureUpdateHandler();
   try {
     const body = await req.json() as {
-      action: 'dial' | 'accept' | 'hangup';
+      action: 'dial' | 'accept' | 'hangup' | 'dtmf';
       userId?: number;
       callId?: number;
       userName?: string;
+      digit?: string;
     };
 
+    const calls = getActiveCalls();
+
+    // ── Dial ─────────────────────────────────────────────────────
     if (body.action === 'dial') {
       const { userId, userName } = body;
-      if (!userId) return NextResponse.json({ success: false, error: 'userId required' }, { status: 400 });
+      if (!userId) {
+        return NextResponse.json({ success: false, error: 'userId required' }, { status: 400 });
+      }
       const callId = await createCall(userId);
-      activeCalls.set(callId, {
+      calls.set(callId, {
         callId,
         userId,
         direction: 'outgoing',
@@ -83,23 +96,42 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       return NextResponse.json({ success: true, data: { callId } });
     }
 
+    // ── Accept ────────────────────────────────────────────────────
     if (body.action === 'accept') {
       const { callId } = body;
-      if (!callId) return NextResponse.json({ success: false, error: 'callId required' }, { status: 400 });
+      if (!callId) {
+        return NextResponse.json({ success: false, error: 'callId required' }, { status: 400 });
+      }
       await acceptCall(callId);
-      const entry = activeCalls.get(callId);
+      const entry = calls.get(callId);
       if (entry) entry.state = 'callStateExchangingKeys';
       return NextResponse.json({ success: true, data: { callId } });
     }
 
+    // ── Hangup ────────────────────────────────────────────────────
     if (body.action === 'hangup') {
       const { callId } = body;
-      if (!callId) return NextResponse.json({ success: false, error: 'callId required' }, { status: 400 });
-      const entry = activeCalls.get(callId);
-      const duration = entry?.startedAt ? Math.floor((Date.now() - entry.startedAt) / 1000) : 0;
+      if (!callId) {
+        return NextResponse.json({ success: false, error: 'callId required' }, { status: 400 });
+      }
+      const entry = calls.get(callId);
+      const duration = entry?.startedAt
+        ? Math.floor((Date.now() - entry.startedAt) / 1000)
+        : 0;
       await discardCall(callId, false, duration);
-      activeCalls.delete(callId);
+      calls.delete(callId);
       return NextResponse.json({ success: true, data: { callId } });
+    }
+
+    // ── DTMF (send digit during active call) ──────────────────────
+    if (body.action === 'dtmf') {
+      const { callId, digit } = body;
+      if (!callId || !digit) {
+        return NextResponse.json({ success: false, error: 'callId and digit required' }, { status: 400 });
+      }
+      // TDLib does not have a direct DTMF method; we play tones locally.
+      // Return success so UI plays audio feedback.
+      return NextResponse.json({ success: true, data: { digit } });
     }
 
     return NextResponse.json({ success: false, error: 'Unknown action' }, { status: 400 });
